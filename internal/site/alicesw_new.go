@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -18,7 +19,7 @@ import (
 var (
 	// 新版站点域名
 	aliceswNewHostRe = regexp.MustCompile(`^alicesw(\d+)?\.(?:com|homes|tw|quest)$`)
-	
+
 	// API 端点正则
 	aliceswAPIBookRe     = regexp.MustCompile(`/api/v1/books/(\d+)`)
 	aliceswAPIChaptersRe = regexp.MustCompile(`/api/v1/books/(\d+)/chapters`)
@@ -36,7 +37,7 @@ type aliceswNewSite struct {
 	cfg    config.ResolvedSiteConfig
 	client *http.Client
 	base   string
-	
+
 	// 章节请求串行化
 	chapterMu     sync.Mutex
 	lastChapterAt time.Time
@@ -52,32 +53,32 @@ type aliceswAPIResponse struct {
 }
 
 type aliceswAPIBook struct {
-	ID             int    `json:"id"`
-	BookNo         int    `json:"book_no"`
-	Title          string `json:"title"`
-	AuthorNo       int    `json:"author_no"`
-	Author         *struct {
+	ID       int    `json:"id"`
+	BookNo   int    `json:"book_no"`
+	Title    string `json:"title"`
+	AuthorNo int    `json:"author_no"`
+	Author   *struct {
 		PenName string `json:"pen_name"`
 		UserNo  int    `json:"user_no"`
 	} `json:"author"`
-	CategoryID   int    `json:"category_id"`
-	Category     *struct {
+	CategoryID int `json:"category_id"`
+	Category   *struct {
 		Name string `json:"name"`
 	} `json:"category"`
-	ChapterCount     int    `json:"chapter_count"`
-	WordCount        int    `json:"word_count"`
-	ViewCount        int    `json:"view_count"`
-	FavoriteCount    int    `json:"favorite_count"`
-	Synopsis         string `json:"synopsis"`
-	CoverURL         string `json:"cover_url"`
-	ContentRating    string `json:"content_rating"`
-	Is18Plus         bool   `json:"is_18plus"`
-	IsOriginal       bool   `json:"is_original"`
-	IsImported       bool   `json:"is_imported"`
-	Status           string `json:"status"`
-	PublishStatus    string `json:"publish_status"`
-	LastChapterAt    string `json:"last_chapter_at"`
-	Tags             []struct {
+	ChapterCount  int    `json:"chapter_count"`
+	WordCount     int    `json:"word_count"`
+	ViewCount     int    `json:"view_count"`
+	FavoriteCount int    `json:"favorite_count"`
+	Synopsis      string `json:"synopsis"`
+	CoverURL      string `json:"cover_url"`
+	ContentRating string `json:"content_rating"`
+	Is18Plus      bool   `json:"is_18plus"`
+	IsOriginal    bool   `json:"is_original"`
+	IsImported    bool   `json:"is_imported"`
+	Status        string `json:"status"`
+	PublishStatus string `json:"publish_status"`
+	LastChapterAt string `json:"last_chapter_at"`
+	Tags          []struct {
 		Name string `json:"name"`
 	} `json:"tags"`
 	FreeChapterCount int  `json:"free_chapter_count"`
@@ -104,25 +105,25 @@ type aliceswAPIChaptersResponse struct {
 }
 
 type aliceswAPISearchItem struct {
-	ID              int    `json:"id"`
-	BookNo          int    `json:"book_no"`
-	Title           string `json:"title"`
-	AuthorName      string `json:"author_name"`
-	OriginalAuthor  string `json:"original_author"`
-	CategoryID      int    `json:"category_id"`
-	ChapterCount    int    `json:"chapter_count"`
-	WordCount       int    `json:"word_count"`
-	ViewCount       int    `json:"view_count"`
-	FavoriteCount   int    `json:"favorite_count"`
-	Synopsis        string `json:"synopsis"`
-	Tags            []string `json:"tags"`
-	Is18Plus        bool   `json:"is_18plus"`
-	IsFinished      bool   `json:"is_finished"`
-	IsFree          bool   `json:"is_free"`
-	ContentRating   string `json:"content_rating"`
-	CoverURL        string `json:"cover_url"`
-	CoverR18        bool   `json:"cover_r18"`
-	LastChapterAt   string `json:"last_chapter_at"`
+	ID             int      `json:"id"`
+	BookNo         int      `json:"book_no"`
+	Title          string   `json:"title"`
+	AuthorName     string   `json:"author_name"`
+	OriginalAuthor string   `json:"original_author"`
+	CategoryID     int      `json:"category_id"`
+	ChapterCount   int      `json:"chapter_count"`
+	WordCount      int      `json:"word_count"`
+	ViewCount      int      `json:"view_count"`
+	FavoriteCount  int      `json:"favorite_count"`
+	Synopsis       string   `json:"synopsis"`
+	Tags           []string `json:"tags"`
+	Is18Plus       bool     `json:"is_18plus"`
+	IsFinished     bool     `json:"is_finished"`
+	IsFree         bool     `json:"is_free"`
+	ContentRating  string   `json:"content_rating"`
+	CoverURL       string   `json:"cover_url"`
+	CoverR18       bool     `json:"cover_r18"`
+	LastChapterAt  string   `json:"last_chapter_at"`
 }
 
 type aliceswAPISearchResponse struct {
@@ -185,10 +186,10 @@ func (s *aliceswNewSite) ResolveURL(rawURL string) (*ResolvedURL, bool) {
 			chapterNo := parts[1]
 			// 需要先解析章节页获取 book_id
 			return &ResolvedURL{
-				SiteKey:    s.Key(),
-				BookID:     "", // 将在 DownloadPlan 中解析
-				ChapterID:  chapterNo,
-				Canonical:  s.base + parsed.Path,
+				SiteKey:   s.Key(),
+				BookID:    "", // 将在 DownloadPlan 中解析
+				ChapterID: chapterNo,
+				Canonical: s.base + parsed.Path,
 			}, true
 		}
 	}
@@ -218,7 +219,7 @@ func (s *aliceswNewSite) doAPIRequest(ctx context.Context, path string, query ur
 	if len(query) > 0 {
 		reqURL += "?" + query.Encode()
 	}
-	
+
 	req, err := http.NewRequestWithContext(ctx, "GET", reqURL, nil)
 	if err != nil {
 		return err
@@ -226,26 +227,26 @@ func (s *aliceswNewSite) doAPIRequest(ctx context.Context, path string, query ur
 	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Referer", s.base+"/")
-	
+
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	
+
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("API request failed: %s", resp.Status)
 	}
-	
+
 	var apiResp aliceswAPIResponse
 	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
 		return err
 	}
-	
+
 	if apiResp.Code != 0 && apiResp.Code != 200 {
 		return fmt.Errorf("API error: code=%d, msg=%s", apiResp.Code, apiResp.Msg)
 	}
-	
+
 	if result != nil {
 		return json.Unmarshal(apiResp.Data, result)
 	}
@@ -258,12 +259,12 @@ func (s *aliceswNewSite) Search(ctx context.Context, keyword string, limit int) 
 	query.Set("q", keyword)
 	query.Set("limit", fmt.Sprintf("%d", limit))
 	query.Set("page", "1")
-	
+
 	var searchResp aliceswAPISearchResponse
 	if err := s.doAPIRequest(ctx, "/api/v1/search", query, &searchResp); err != nil {
 		return nil, err
 	}
-	
+
 	results := make([]model.SearchResult, 0, len(searchResp.Items))
 	for _, item := range searchResp.Items {
 		author := item.AuthorName
@@ -273,7 +274,7 @@ func (s *aliceswNewSite) Search(ctx context.Context, keyword string, limit int) 
 		if author == "" {
 			author = "未知"
 		}
-		
+
 		results = append(results, model.SearchResult{
 			Site:        s.Key(),
 			BookID:      fmt.Sprintf("%d", item.ID), // 使用内部 ID
@@ -294,58 +295,55 @@ func (s *aliceswNewSite) DownloadPlan(ctx context.Context, ref model.BookRef) (*
 	if bookID == "" {
 		return nil, fmt.Errorf("empty book id")
 	}
-	
+
 	var book aliceswAPIBook
 	if err := s.doAPIRequest(ctx, fmt.Sprintf("/api/v1/books/%s", bookID), nil, &book); err != nil {
 		// 如果失败，尝试作为 book_no 搜索
 		return nil, err
 	}
-	
+
 	// 获取章节列表
 	var chaptersResp aliceswAPIChaptersResponse
 	if err := s.doAPIRequest(ctx, fmt.Sprintf("/api/v1/books/%d/chapters", book.ID), nil, &chaptersResp); err != nil {
 		return nil, err
 	}
-	
+
 	// 构建 model.Book
 	modelChapters := make([]model.Chapter, 0, len(chaptersResp.Chapters))
 	for _, ch := range chaptersResp.Chapters {
 		modelChapters = append(modelChapters, model.Chapter{
-			ID:       fmt.Sprintf("%d", ch.ChapterNo), // 使用 chapter_no 作为 ID
-			Title:    ch.Title,
-			URL:      fmt.Sprintf("%s/read/%d", s.base, ch.ChapterNo),
-			Order:    ch.ChapterNumber,
-			Locked:   !ch.IsFree || ch.IsUnlocked,
-			WordCount: ch.WordCount,
+			ID:     fmt.Sprintf("%d", ch.ChapterNo), // 使用 chapter_no 作为 ID
+			Title:  ch.Title,
+			URL:    fmt.Sprintf("%s/read/%d", s.base, ch.ChapterNo),
+			Order:  ch.ChapterNumber,
+			Locked: !ch.IsFree || ch.IsUnlocked,
 		})
 	}
-	
+
 	author := "未知"
 	if book.Author != nil && book.Author.PenName != "" {
 		author = book.Author.PenName
 	}
-	
+
 	tags := make([]string, 0, len(book.Tags))
 	for _, t := range book.Tags {
 		tags = append(tags, t.Name)
 	}
-	
+
 	coverURL := ""
 	if book.CoverURL != "" {
 		coverURL = s.base + book.CoverURL
 	}
-	
+
 	return &model.Book{
-		BookID:      fmt.Sprintf("%d", book.ID), // 内部 ID
+		Site:        "alicesw",
+		ID:          fmt.Sprintf("%d", book.ID), // 内部 ID
 		Title:       book.Title,
 		Author:      author,
 		CoverURL:    coverURL,
-		Summary:     book.Synopsis,
+		Description: book.Synopsis,
 		Tags:        tags,
 		Chapters:    modelChapters,
-		WordCount:   book.WordCount,
-		Status:      book.Status,
-		LastUpdate:  book.LastChapterAt,
 	}, nil
 }
 
@@ -356,12 +354,12 @@ func (s *aliceswNewSite) FetchChapter(ctx context.Context, bookID string, chapte
 	if err := s.waitChapterSlot(ctx); err != nil {
 		return chapter, err
 	}
-	
+
 	chapterNo := strings.TrimSpace(chapter.ID)
 	if chapterNo == "" {
 		return chapter, fmt.Errorf("empty chapter id")
 	}
-	
+
 	// 尝试请求章节页 HTML，从中提取 Next.js 数据
 	chapterURL := fmt.Sprintf("%s/read/%s", s.base, chapterNo)
 	req, err := http.NewRequestWithContext(ctx, "GET", chapterURL, nil)
@@ -371,38 +369,38 @@ func (s *aliceswNewSite) FetchChapter(ctx context.Context, bookID string, chapte
 	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36")
 	req.Header.Set("Accept", "text/html,application/xhtml+xml")
 	req.Header.Set("Referer", s.base+"/")
-	
+
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return chapter, err
 	}
 	defer resp.Body.Close()
-	
+
 	if resp.StatusCode != http.StatusOK {
 		return chapter, fmt.Errorf("chapter page request failed: %s", resp.Status)
 	}
-	
+
 	// 读取 HTML
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return chapter, err
 	}
 	htmlContent := string(body)
-	
+
 	// 尝试从 __NEXT_DATA__ 提取内容
 	if content := extractNextDataContent(htmlContent); content != "" {
 		chapter.Content = content
 		chapter.Downloaded = true
 		return chapter, nil
 	}
-	
+
 	// 尝试从页面中提取可见文本
 	if content := extractVisibleContent(htmlContent); content != "" {
 		chapter.Content = content
 		chapter.Downloaded = true
 		return chapter, nil
 	}
-	
+
 	// 无法提取，标记为需要浏览器渲染
 	chapter.Content = "[正文需浏览器渲染，请在浏览器中打开章节页查看: " + chapterURL + "]"
 	chapter.Downloaded = false
@@ -415,7 +413,7 @@ func (s *aliceswNewSite) Download(ctx context.Context, ref model.BookRef) (*mode
 	if err != nil {
 		return nil, err
 	}
-	
+
 	for i := range book.Chapters {
 		if err := ctx.Err(); err != nil {
 			return book, err
@@ -437,12 +435,12 @@ func extractNextDataContent(html string) string {
 	if len(matches) < 2 {
 		return ""
 	}
-	
+
 	var data map[string]interface{}
 	if err := json.Unmarshal([]byte(matches[1]), &data); err != nil {
 		return ""
 	}
-	
+
 	// 遍历查找章节内容
 	return findContentInNextData(data)
 }
@@ -479,11 +477,11 @@ func extractVisibleContent(html string) string {
 	// 简单的 HTML 标签清理
 	re := regexp.MustCompile(`<script[^>]*>.*?</script>|<style[^>]*>.*?</style>`)
 	cleaned := re.ReplaceAllString(html, "")
-	
+
 	// 移除标签
 	re = regexp.MustCompile(`<[^>]+>`)
 	cleaned = re.ReplaceAllString(cleaned, "\n")
-	
+
 	// 清理空白
 	lines := strings.Split(cleaned, "\n")
 	var contentLines []string
@@ -493,16 +491,9 @@ func extractVisibleContent(html string) string {
 			contentLines = append(contentLines, line)
 		}
 	}
-	
+
 	if len(contentLines) > 5 {
 		return strings.Join(contentLines, "\n")
 	}
 	return ""
-}
-
-func init() {
-	// 注册新版适配器
-	DefaultRegistry.RegisterWithHosts("alicesw", []string{"alicesw.com", "alicesw1.homes", "alicesw.tw", "alicesw.homes"}, func(cfg config.ResolvedSiteConfig) Site {
-		return NewAliceswNewSite(cfg)
-	})
 }

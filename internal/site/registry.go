@@ -93,8 +93,8 @@ func NewDefaultRegistry() *Registry {
 	registry.RegisterWithHosts("aaatxt", []string{"aaatxt.com"}, func(cfg config.ResolvedSiteConfig) Site {
 		return NewAaatxtSite(cfg)
 	})
-	registry.RegisterWithHosts("alicesw", []string{"alicesw.com", "alicesw1.homes"}, func(cfg config.ResolvedSiteConfig) Site {
-		return NewAliceswSite(cfg)
+	registry.RegisterWithHosts("alicesw", []string{"alicesw.com", "alicesw1.homes", "alicesw.tw", "alicesw.homes"}, func(cfg config.ResolvedSiteConfig) Site {
+		return NewAliceswNewSite(cfg)
 	})
 	registry.RegisterWithHosts("alphapolis", []string{"alphapolis.co.jp"}, func(cfg config.ResolvedSiteConfig) Site {
 		return NewAlphapolisSite(cfg)
