@@ -48,7 +48,7 @@ var aliceswNewChapterMinInterval = 3 * time.Second
 // API 响应结构
 type aliceswAPIResponse struct {
 	Code int             `json:"code"`
-	Msg  string          `json:"msg"`
+	Msg  string          `json:"message"`
 	Data json.RawMessage `json:"data"`
 }
 
@@ -257,7 +257,7 @@ func (s *aliceswNewSite) doAPIRequest(ctx context.Context, path string, query ur
 func (s *aliceswNewSite) Search(ctx context.Context, keyword string, limit int) ([]model.SearchResult, error) {
 	query := url.Values{}
 	query.Set("q", keyword)
-	query.Set("limit", fmt.Sprintf("%d", limit))
+	query.Set("page_size", fmt.Sprintf("%d", limit))
 	query.Set("page", "1")
 
 	var searchResp aliceswAPISearchResponse
@@ -298,25 +298,32 @@ func (s *aliceswNewSite) DownloadPlan(ctx context.Context, ref model.BookRef) (*
 
 	var book aliceswAPIBook
 	if err := s.doAPIRequest(ctx, fmt.Sprintf("/api/v1/books/%s", bookID), nil, &book); err != nil {
-		// 如果失败，尝试作为 book_no 搜索
-		return nil, err
+		// 公开 URL 里的是 book_no，不是内部 id；详情接口只认内部 id。
+		// 在书籍列表中按 book_no 换算内部 id 后重试。
+		internalID, ferr := s.resolveBookNo(ctx, bookID)
+		if ferr != nil {
+			return nil, err
+		}
+		if err := s.doAPIRequest(ctx, fmt.Sprintf("/api/v1/books/%d", internalID), nil, &book); err != nil {
+			return nil, err
+		}
 	}
 
 	// 获取章节列表
-	var chaptersResp aliceswAPIChaptersResponse
-	if err := s.doAPIRequest(ctx, fmt.Sprintf("/api/v1/books/%d/chapters", book.ID), nil, &chaptersResp); err != nil {
+	var apiChapters []aliceswAPIChapter
+	if err := s.doAPIRequest(ctx, fmt.Sprintf("/api/v1/books/%d/chapters", book.ID), nil, &apiChapters); err != nil {
 		return nil, err
 	}
 
 	// 构建 model.Book
-	modelChapters := make([]model.Chapter, 0, len(chaptersResp.Chapters))
-	for _, ch := range chaptersResp.Chapters {
+	modelChapters := make([]model.Chapter, 0, len(apiChapters))
+	for _, ch := range apiChapters {
 		modelChapters = append(modelChapters, model.Chapter{
 			ID:     fmt.Sprintf("%d", ch.ChapterNo), // 使用 chapter_no 作为 ID
 			Title:  ch.Title,
 			URL:    fmt.Sprintf("%s/read/%d", s.base, ch.ChapterNo),
 			Order:  ch.ChapterNumber,
-			Locked: !ch.IsFree || ch.IsUnlocked,
+			Locked: !ch.IsFree && !ch.IsUnlocked,
 		})
 	}
 
@@ -330,9 +337,9 @@ func (s *aliceswNewSite) DownloadPlan(ctx context.Context, ref model.BookRef) (*
 		tags = append(tags, t.Name)
 	}
 
-	coverURL := ""
-	if book.CoverURL != "" {
-		coverURL = s.base + book.CoverURL
+	coverURL := book.CoverURL
+	if strings.HasPrefix(coverURL, "/") {
+		coverURL = s.base + coverURL
 	}
 
 	return &model.Book{
@@ -347,6 +354,30 @@ func (s *aliceswNewSite) DownloadPlan(ctx context.Context, ref model.BookRef) (*
 	}, nil
 }
 
+// resolveBookNo 把公开 book_no 换算为内部 id（列表接口分页扫描，上限 50 页）
+func (s *aliceswNewSite) resolveBookNo(ctx context.Context, bookNo string) (int, error) {
+	for page := 1; page <= 50; page++ {
+		query := url.Values{}
+		query.Set("page", fmt.Sprintf("%d", page))
+		query.Set("page_size", "100")
+		var resp struct {
+			Books []aliceswAPIBook `json:"books"`
+		}
+		if err := s.doAPIRequest(ctx, "/api/v1/books", query, &resp); err != nil {
+			return 0, err
+		}
+		if len(resp.Books) == 0 {
+			break
+		}
+		for _, b := range resp.Books {
+			if fmt.Sprintf("%d", b.BookNo) == bookNo {
+				return b.ID, nil
+			}
+		}
+	}
+	return 0, fmt.Errorf("book_no %s not found in list", bookNo)
+}
+
 // FetchChapter 获取章节正文
 // 注意：新版站点章节正文需要浏览器渲染，API 不直接返回
 // 这里尝试从 Next.js 页面数据中提取，或返回错误提示用户使用浏览器
@@ -358,6 +389,17 @@ func (s *aliceswNewSite) FetchChapter(ctx context.Context, bookID string, chapte
 	chapterNo := strings.TrimSpace(chapter.ID)
 	if chapterNo == "" {
 		return chapter, fmt.Errorf("empty chapter id")
+	}
+
+	// 先试章节 API（需 reader ticket 时会 403，再回退 HTML）
+	var apiChapter struct {
+		Content string `json:"content"`
+		Title   string `json:"title"`
+	}
+	if err := s.doAPIRequest(ctx, "/api/v1/chapters/"+chapterNo, nil, &apiChapter); err == nil && strings.TrimSpace(apiChapter.Content) != "" {
+		chapter.Content = apiChapter.Content
+		chapter.Downloaded = true
+		return chapter, nil
 	}
 
 	// 尝试请求章节页 HTML，从中提取 Next.js 数据
