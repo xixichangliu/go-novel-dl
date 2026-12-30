@@ -143,7 +143,7 @@ func NewAliceswNewSite(cfg config.ResolvedSiteConfig) *aliceswNewSite {
 			timeout = configured
 		}
 	}
-	client := newSiteHTTPClient(timeout, siteHTTPClientOptions{Direct: true})
+	client := newSiteHTTPClient(timeout, siteHTTPClientOptions{})
 	return &aliceswNewSite{
 		cfg:    cfg,
 		client: client,
